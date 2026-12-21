@@ -125,6 +125,19 @@
     insert(kept);
   }
 
+  // Whether an exception names a built-in selector: whole, not as the start of a longer name
+  // (`.adsbygoogle-noablate` is another class), and not to say what the element is not
+  // (`.ad-slot:not(.adsbygoogle)` excepts something else).
+  function names(exception, selector) {
+    if (exception.indexOf(':not(') >= 0) return false;
+    var word = /[\w-]/;
+    for (var at = exception.indexOf(selector); at >= 0; at = exception.indexOf(selector, at + 1)) {
+      var before = at > 0 && word.test(selector.charAt(0)) && word.test(exception.charAt(at - 1));
+      if (!before && !word.test(exception.charAt(at + selector.length))) return true;
+    }
+    return false;
+  }
+
   function applyPage(payload) {
     if (payload.off) {
       // A list exempts this page entirely (`$document`): nothing hidden, nothing surveyed.
@@ -140,7 +153,7 @@
       // Lists except the element in a longer form than the built-in selector that hides it
       // (`ins.adsbygoogle[data-ad-slot]`): every built-in one named inside goes with it.
       for (var f = 0; f < FALLBACK.length; f++) {
-        if (x[i].indexOf(FALLBACK[f]) >= 0) excepted[FALLBACK[f]] = true;
+        if (names(x[i], FALLBACK[f])) excepted[FALLBACK[f]] = true;
       }
     }
     if (before && (noGeneric || x.length)) rebuild();
@@ -350,8 +363,10 @@
           return inner && !inner.action && ['filter', function (el) { return within(el, inner).length > 0; }];
         }
         case 'not': case 'if-not': {
-          var self = parse(arg);
-          return self && !self.action && ['filter', function (el) { return !matchesSelf(el, self); }];
+          // As in uBlock: the argument is looked for below the element, like :has() turned
+          // round; with no selector of its own it tests the element itself.
+          var absent = parse(arg);
+          return absent && !absent.action && ['filter', function (el) { return within(el, absent).length === 0; }];
         }
         case 'watch-attr':
           return ['pass'];
@@ -424,6 +439,10 @@
       return procSheet;
     }
 
+    /** One pass's bookkeeping: what lost a rule's mark, and what some rule still hides. */
+    var stale = [];
+    var hidden = new Set();
+
     function apply(rule, index) {
       var action = rule.action;
       // A plain selector with only a style needs no script: the sheet keeps it applied.
@@ -442,9 +461,14 @@
         var now = new Set(nodes);
         var before = rule.marked || [];
         for (var b = 0; b < before.length; b++) {
-          if (!now.has(before[b])) before[b].removeAttribute(mark);
+          if (now.has(before[b])) continue;
+          // The hiding mark is shared: another rule may still want it, so it waits for the
+          // end of the pass. A style's mark is the rule's own.
+          if (mark === HIDE) stale.push(before[b]);
+          else before[b].removeAttribute(mark);
         }
         rule.marked = nodes;
+        if (mark === HIDE) for (var h = 0; h < nodes.length; h++) hidden.add(nodes[h]);
       }
       for (var i = 0; i < nodes.length; i++) {
         var el = nodes[i];
@@ -477,8 +501,13 @@
       }
       running = true;
       var started = performance.now();
+      stale = [];
+      hidden = new Set();
       for (var i = 0; i < rules.length; i++) {
         try { apply(rules[i], i); } catch (e) {}
+      }
+      for (var u = 0; u < stale.length; u++) {
+        if (!hidden.has(stale[u])) stale[u].removeAttribute(HIDE);
       }
       // A pass that took long on a large page comes round less often, so the rules never take
       // more than about a tenth of the main thread.

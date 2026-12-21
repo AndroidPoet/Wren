@@ -46,8 +46,21 @@
     var fill = Uint8Array.prototype.fill;
     var then = Promise.prototype.then;
     var getPrototypeOf = Object.getPrototypeOf;
-    var stringReplace = String.prototype.replace;
-    var stringMatch = String.prototype.match;
+    var stringSlice = String.prototype.slice;
+    var regexExec = RegExp.prototype.exec;
+    var create = Object.create;
+    var toObject = Object;
+    // Patterns are put to a string through the captured exec alone. test(), replace() and
+    // match() each go through a RegExp.prototype method the page can swap, which would then be
+    // handed the text - or answer for it.
+    function found(pattern, text) { return apply(regexExec, pattern, [text]) !== null; }
+    function without(text, pattern) {
+      for (;;) {
+        var hit = apply(regexExec, pattern, [text]);
+        if (hit === null || hit[0].length === 0) return text;
+        text = apply(stringSlice, text, [0, hit.index]) + apply(stringSlice, text, [hit.index + hit[0].length]);
+      }
+    }
     var weakGet = WeakMap.prototype.get;
     var weakSet = WeakMap.prototype.set;
     function each(list, fn) {
@@ -180,7 +193,7 @@
       var LOCAL_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
       // Any zone the legacy parser understands: Z, an offset, GMT/UT/UTC or a US abbreviation.
       var HAS_ZONE = /(\d[zZ]\b|\b(?:GMT|UTC?)\b|[+-]\d{2}:?\d{2}\b|\b[ECMP][SD]T\b)/;
-      var COMMENT = /\([^)]*\)/g;
+      var COMMENT = /\([^)]*\)/;
 
       var NativeDate = window.Date;
       var proto = NativeDate.prototype;
@@ -244,14 +257,21 @@
           // A malformed tag: the native call throws the same RangeError on its own.
           return locales;
         }
-        list[list.length] = EN;
+        // Defined, not assigned: a setter the page put on Array.prototype would swallow it.
+        defineProperty(list, list.length, { value: EN, writable: true, enumerable: true, configurable: true });
         return list;
       }
+      // The zone is read once, here, and handed on as a plain value over the page's options. An
+      // accessor that says 'UTC' to this check and nothing to the engine, or a setter on
+      // Object.prototype that swallows an assignment, would leave the device's zone in charge.
       function withUtc(options) {
-        if (options && options.timeZone !== undefined) return options;
-        var copy = {};
-        if (options) for (var k in options) copy[k] = options[k];
-        copy.timeZone = 'UTC';
+        // null is refused by the engine itself.
+        if (options === null) return options;
+        var zone = options === undefined ? undefined : options.timeZone;
+        var copy = create(options === undefined ? null : toObject(options));
+        defineProperty(copy, 'timeZone', {
+          value: zone === undefined ? 'UTC' : zone, writable: true, enumerable: true, configurable: true
+        });
         return copy;
       }
       var NativeFormat = Intl.DateTimeFormat;
@@ -260,7 +280,7 @@
       }, NativeFormat);
       replace(Intl, 'DateTimeFormat', DateTimeFormat);
       each(['NumberFormat', 'Collator', 'PluralRules', 'RelativeTimeFormat', 'ListFormat', 'DisplayNames',
-        'Segmenter', 'DurationFormat'], function (name) {
+        'Segmenter', 'DurationFormat', 'v8BreakIterator'], function (name) {
         var Native = Intl[name];
         if (typeof Native !== 'function') return;
         var Wrapped = mirror(function (locales, options) {
@@ -296,9 +316,9 @@
       // A Date built from local parts, or parsed from a string without a zone, would reveal the
       // zone by the distance between what was asked for and the instant that came back. Every
       // such string means UTC now: ISO strings get a Z, the legacy spellings a UTC suffix.
-      function localIso(value) { return typeof value === 'string' && LOCAL_ISO.test(value); }
+      function localIso(value) { return typeof value === 'string' && found(LOCAL_ISO, value); }
       function zoneless(value) {
-        return typeof value === 'string' && !HAS_ZONE.test(value.replace(COMMENT, ''));
+        return typeof value === 'string' && !found(HAS_ZONE, without(value, COMMENT));
       }
       function parseUtc(value) {
         if (localIso(value)) return NativeDate.parse(value + 'Z');
@@ -407,6 +427,36 @@
         replace(Temporal.Now, 'plainTimeISO', function plainTimeISO(zone) {
           return Temporal.Now.zonedDateTimeISO(zoneOf(zone)).toPlainTime();
         });
+        // Each type formats through the engine's own Intl.DateTimeFormat, not the one replaced
+        // above: with no arguments that is the device's locale, and for an Instant its zone. A
+        // ZonedDateTime carries its zone and refuses a second one.
+        each(['Instant', 'ZonedDateTime', 'PlainDateTime', 'PlainDate', 'PlainTime', 'PlainYearMonth',
+          'PlainMonthDay', 'Duration'], function (name) {
+          var Type = Temporal[name];
+          var original = Type && Type.prototype && Type.prototype.toLocaleString;
+          if (typeof original !== 'function') return;
+          replace(Type.prototype, 'toLocaleString', function toLocaleString(locales, options) {
+            return apply(original, this, [withLocale(locales), name === 'Instant' ? withUtc(options) : options]);
+          });
+        });
+      }
+
+      // document.lastModified is the response's Last-Modified, or the time of the load when
+      // there was none, written out in the device's zone. The same instant is written in UTC.
+      var Document = window.Document;
+      var nativeModified = Document && getOwn(Document.prototype, 'lastModified');
+      if (nativeModified && nativeModified.get) {
+        var MODIFIED = /^(\d\d)\/(\d\d)\/(\d{4}) (\d\d):(\d\d):(\d\d)$/;
+        expose(Document.prototype, 'lastModified', function () {
+          var text = apply(nativeModified.get, this, []);
+          var parts = apply(regexExec, MODIFIED, [text]);
+          if (parts === null) return text;
+          // The native constructor reads the parts in the device's zone, as they were written.
+          var at = new NativeDate(+parts[3], parts[1] - 1, +parts[2], +parts[4], +parts[5], +parts[6]);
+          if (!valid(at)) return text;
+          return pad(at.getUTCMonth() + 1) + '/' + pad(at.getUTCDate()) + '/' + pad(at.getUTCFullYear(), 4) + ' ' +
+            pad(at.getUTCHours()) + ':' + pad(at.getUTCMinutes()) + ':' + pad(at.getUTCSeconds());
+        });
       }
 
       // The monotonic clocks: performance.now(), performance entries, event timestamps,
@@ -416,6 +466,23 @@
         var nativeNow = Performance.prototype.now;
         replace(Performance.prototype, 'now', function now() { return coarse(apply(nativeNow, this, [])); });
         coarseGetter(Performance.prototype, 'timeOrigin');
+        // The serialiser reads the engine's own values, past the getters replaced here.
+        var nativePerformanceJson = Performance.prototype.toJSON;
+        if (nativePerformanceJson) {
+          replace(Performance.prototype, 'toJSON', function toJSON() {
+            var json = apply(nativePerformanceJson, this, []);
+            try {
+              if (json && typeof json === 'object') {
+                if (typeof json.timeOrigin === 'number') json.timeOrigin = coarse(json.timeOrigin);
+                var timing = json.timing;
+                if (timing && typeof timing === 'object') {
+                  for (var name in timing) if (typeof timing[name] === 'number') timing[name] = coarse(timing[name]);
+                }
+              }
+            } catch (ignored) {}
+            return json;
+          });
+        }
       }
       var PerformanceEntry = window.PerformanceEntry;
       if (PerformanceEntry) {
@@ -493,6 +560,12 @@
         });
       }
       if (window.Event) coarseGetter(window.Event.prototype, 'timeStamp');
+      // The same clock, read off an intersection, a video's quality report and an animation event.
+      each([['IntersectionObserverEntry', 'time'], ['VideoPlaybackQuality', 'creationTime'],
+        ['AnimationPlaybackEvent', 'currentTime'], ['AnimationPlaybackEvent', 'timelineTime']], function (clock) {
+        var Kind = window[clock[0]];
+        if (Kind && Kind.prototype) coarseGetter(Kind.prototype, clock[1]);
+      });
       if (window.IdleDeadline && window.IdleDeadline.prototype.timeRemaining) {
         var nativeRemaining = window.IdleDeadline.prototype.timeRemaining;
         replace(window.IdleDeadline.prototype, 'timeRemaining', function timeRemaining() {
@@ -675,11 +748,15 @@
     // The driver build goes from the renderer string, as fingerprint.js trims it in the page.
     function trimRenderer(value) {
       if (typeof value !== 'string') return value;
-      var trimmed = apply(stringReplace, value, [/\s+V@.*$/, '']);
-      trimmed = apply(stringReplace, trimmed, [/\s*\(GIT@.*$/, '']);
-      trimmed = apply(stringReplace, trimmed, [/[,\s]+$/, '']);
-      var open = (apply(stringMatch, trimmed, [/\(/g]) || []).length;
-      var close = (apply(stringMatch, trimmed, [/\)/g]) || []).length;
+      var trimmed = without(value, /\s+V@.*$/);
+      trimmed = without(trimmed, /\s*\(GIT@.*$/);
+      trimmed = without(trimmed, /[,\s]+$/);
+      var open = 0;
+      var close = 0;
+      for (var i = 0; i < trimmed.length; i++) {
+        if (trimmed[i] === '(') open++;
+        else if (trimmed[i] === ')') close++;
+      }
       while (close < open) {
         trimmed += ')';
         close++;
@@ -907,6 +984,12 @@
     }
 
     harden(window);
+
+    // A blank child window is treated when it is made, not when the page asks an element for it.
+    if (!inWorker) {
+      var realms = window[Symbol.for('wren.realms')];
+      if (typeof realms === 'function') realms(function (child) { harden(child); });
+    }
   }
 
   var source = apply(nativeFunctionToString, install, []);

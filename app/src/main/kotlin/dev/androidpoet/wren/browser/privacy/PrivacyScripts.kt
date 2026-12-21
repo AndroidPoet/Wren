@@ -132,6 +132,9 @@ class PrivacyScripts @Inject constructor(
   /** Keeps the scripts out of bot-check frames and sites with protection off; see the asset. */
   private val guardSource: String by lazy { read("guard.js") }
 
+  /** Treats blank child windows as they are made; the scripts above register with it. */
+  private val realmsScript: String by lazy { read("realms.js") }
+
   /**
    * The condition the scripts below are wrapped in, or null to run them everywhere. Under Tor
    * they are part of the identity a site must not see past, so nothing is exempt there.
@@ -147,6 +150,7 @@ class PrivacyScripts @Inject constructor(
     if (guard == null) script else "if (!(\n$guard\n)) {\n$script\n}"
 
   private class Handlers {
+    var realms: ScriptHandler? = null
     var tor: ScriptHandler? = null
     var torClock: Int = 0
     var private: ScriptHandler? = null
@@ -183,8 +187,16 @@ class PrivacyScripts @Inject constructor(
     if (installed.guard != guard) {
       // The exempt sites changed: every guarded script carries the old list and comes off.
       with(installed) {
-        listOf(fingerprint, autoconsent, referrer, gpc, partition, pings)
+        // realms.js carries the list too and has to stay the first script to run, so the
+        // scripts that register with it come off with it and go back on after it.
+        listOf(
+          realms, fingerprint, autoconsent, referrer, gpc, partition, pings, tor, private, safer,
+        )
           .forEach { runCatching { it?.remove() } }
+        realms = null
+        tor = null
+        private = null
+        safer = null
         fingerprint = null
         autoconsent = null
         referrer = null
@@ -194,6 +206,7 @@ class PrivacyScripts @Inject constructor(
         this.guard = guard
       }
     }
+    installed.realms = sync(webView, installed.realms, true) { guarded(realmsScript, guard) }
     val stale = installed.fingerprintSeed != seedOf(mode) || installed.fingerprintMode != mode
     if (installed.fingerprint != null && stale) {
       // A rotated seed or another kind of page means a new script; the old one comes off first.

@@ -19,8 +19,9 @@
 
   function chainable(target) {
     // Slot builders are used fluently: defineSlot(...).addService(...).setTargeting(...).
+    var self = lenient(target);
     var handler = function () {
-      return target;
+      return self;
     };
     [
       'addService', 'setTargeting', 'clearTargeting', 'setCollapseEmptyDiv',
@@ -40,7 +41,25 @@
     target.getTargetingKeys = function () {
       return [];
     };
-    return target;
+    return self;
+  }
+
+  // The real tag has many more methods than are worth listing, and gains more. One that is
+  // missing here throws inside the publisher's queued function, and whatever came after it in
+  // that function (often the code that shows the article) never runs. A method nobody listed
+  // does nothing: a setter keeps the chain going, a getter answers nothing.
+  function lenient(target) {
+    if (typeof Proxy !== 'function') return target;
+    var proxy = new Proxy(target, {
+      get: function (object, name) {
+        if (name in object || typeof name !== 'string' || name === 'then') return object[name];
+        if (/^(get|is|has)/.test(name)) return noop;
+        return function () {
+          return proxy;
+        };
+      },
+    });
+    return proxy;
   }
 
   var googletag = window.googletag || {};
@@ -57,6 +76,11 @@
   googletag.display = noop;
   googletag.enableServices = noop;
   googletag.disablePublisherConsole = noop;
+  googletag.setConfig = noop;
+  googletag.setAdIframeTitle = noop;
+  googletag.getVersion = function () {
+    return '';
+  };
   googletag.sizeMapping = function () {
     var builder = {};
     builder.addSize = function () {

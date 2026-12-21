@@ -38,7 +38,14 @@
     'LinearAccelerationSensor', 'GravitySensor', 'Gyroscope', 'Magnetometer',
     'AbsoluteOrientationSensor', 'RelativeOrientationSensor', 'AmbientLightSensor'];
 
-  var SENSOR_EVENTS = { devicemotion: true, deviceorientation: true, deviceorientationabsolute: true };
+  var SENSOR_NAMES = ['devicemotion', 'deviceorientation', 'deviceorientationabsolute'];
+  // No prototype: 'constructor' or 'toString' is an event name like any other, not a sensor.
+  var SENSOR_EVENTS = Object.create(null);
+  each(SENSOR_NAMES, function (name) { SENSOR_EVENTS[name] = true; });
+  // Taken now: a page that replaces String.prototype.toLowerCase would otherwise decide what
+  // name the check below sees, and get its sensor listener past it.
+  var toText = String;
+  var toLowerCase = String.prototype.toLowerCase;
 
   function isWindow(value) {
     try { return value != null && typeof value === 'object' && value.window === value; } catch (ignored) { return false; }
@@ -60,11 +67,11 @@
       var add = function (type, listener, options) {
         // The type is read once and the same string handed on: a value whose toString answers
         // differently on a second read must not pass under one name and register under another.
-        var name = String(type);
+        var name = toText(type);
         // A bare addEventListener(...) call reaches the window with no receiver at all, and a
         // wrapper borrowed from a child frame may be called on this window: any realm's window.
         var target = this === undefined || this === null ? window : this;
-        if (isWindow(target) && SENSOR_EVENTS[name.toLowerCase()]) return undefined;
+        if (isWindow(target) && SENSOR_EVENTS[apply(toLowerCase, name, [])]) return undefined;
         return arguments.length > 2 ? apply(nativeAdd, this, [name, listener, options]) : apply(nativeAdd, this, [name, listener]);
       };
       try { add.toString = function () { return String(nativeAdd); }; } catch (ignored) {}
@@ -75,7 +82,7 @@
       } catch (ignored) {}
     }
 
-    each(Object.keys(SENSOR_EVENTS), function (event) {
+    each(SENSOR_NAMES, function (event) {
       try {
         defineProperty(window, 'on' + event, {
           get: function () { return null; }, set: function () {}, configurable: true
@@ -151,6 +158,10 @@
       });
     });
   }
+
+  // A blank child window is treated when it is made, not when the page asks an element for it.
+  var realms = window[Symbol.for('wren.realms')];
+  if (typeof realms === 'function') realms(function (child) { harden(child); });
 
   harden(window);
 })();

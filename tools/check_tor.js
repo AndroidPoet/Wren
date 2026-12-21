@@ -230,6 +230,23 @@ let workletRan = true;
 try { vm.runInContext(workletBody, scope); } catch (e) { workletRan = false; console.log('  worklet bootstrap threw: ' + e); }
 check('audioWorkletRealmIsUtc', workletRan && vm.runInContext('new Date().getTimezoneOffset()', scope) === 0 &&
   vm.runInContext('Intl.DateTimeFormat().resolvedOptions().timeZone', scope) === 'UTC');
+// Round 15: built-ins a page replaced after document start must not bring the device's zone or
+// locale back. Each check undoes its own sabotage.
+check('zoneSurvivesObjectPrototypeSetter', run(`
+  Object.defineProperty(Object.prototype, 'timeZone', { get() {}, set() {}, configurable: true });
+  var zone = new Intl.DateTimeFormat().resolvedOptions().timeZone; delete Object.prototype.timeZone; zone`) === 'UTC');
+check('zoneOptionReadOnce', run(`
+  var reads = 0;
+  new Intl.DateTimeFormat('en', { get timeZone() { return reads++ ? undefined : 'UTC'; } }).resolvedOptions().timeZone`) === 'UTC');
+check('zonelessParseSurvivesReplacedReplace', run(`
+  var nativeReplace = String.prototype.replace; String.prototype.replace = function () { return 'GMT'; };
+  var parsed = Date.parse('Jan 1 2024 00:00'); String.prototype.replace = nativeReplace; parsed`) === Date.UTC(2024, 0, 1));
+check('zonelessParseSurvivesReplacedTest', run(`
+  var nativeTest = RegExp.prototype.test; RegExp.prototype.test = function () { return this.source.indexOf('GMT') >= 0; };
+  var parsedIso = Date.parse('2024-01-01T00:00'); RegExp.prototype.test = nativeTest; parsedIso`) === Date.UTC(2024, 0, 1));
+check('localeSurvivesArrayPrototypeSetter', run(`
+  Object.defineProperty(Array.prototype, '1', { get() {}, set() {}, configurable: true });
+  var locale = new Intl.NumberFormat('zxx').resolvedOptions().locale; delete Array.prototype[1]; locale`) === 'en-US');
 let failed = 0;
 for (const [name, ok] of checks) {
   console.log((ok ? 'ok   ' : 'FAIL ') + name);

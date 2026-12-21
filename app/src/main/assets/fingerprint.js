@@ -40,15 +40,18 @@
   var max = Math.max;
   var round = Math.round;
   var fill = Uint8Array.prototype.fill;
+  var setBytes = Uint8Array.prototype.set;
   var then = Promise.prototype.then;
   var weakGet = WeakMap.prototype.get;
   var weakSet = WeakMap.prototype.set;
   var weakHas = typeof WeakSet === 'function' ? WeakSet.prototype.has : null;
   var weakAdd = typeof WeakSet === 'function' ? WeakSet.prototype.add : null;
-  var stringReplace = String.prototype.replace;
+  var stringSlice = String.prototype.slice;
+  var regexExec = RegExp.prototype.exec;
+  var arraySlice = Array.prototype.slice;
+  var Words = Int32Array;
   var charCodeAt = String.prototype.charCodeAt;
   var construct = Reflect.construct;
-  var stringMatch = String.prototype.match;
   var getPrototypeOf = Object.getPrototypeOf;
   var defineProperty = Object.defineProperty;
   var getOwn = Object.getOwnPropertyDescriptor;
@@ -59,6 +62,32 @@
   function each(list, fn) {
     for (var i = 0; i < list.length; i++) fn(list[i], i);
   }
+
+  // A pattern is put to a string through the captured exec alone: replace() and match() go
+  // through RegExp.prototype methods the page can swap, which would be handed the text.
+  function without(text, pattern) {
+    for (;;) {
+      var hit = apply(regexExec, pattern, [text]);
+      if (hit === null || hit[0].length === 0) return text;
+      text = apply(stringSlice, text, [0, hit.index]) + apply(stringSlice, text, [hit.index + hit[0].length]);
+    }
+  }
+
+  // A call's arguments with the numeric ones converted, once. The engine is given these and the
+  // shim reads these: an object whose valueOf() answers the engine one number and the shim
+  // another would otherwise send the noise, or the blanking, somewhere the pixels are not.
+  function numbered(args, positions) {
+    var copy = apply(arraySlice, args, []);
+    for (var i = 0; i < positions.length; i++) {
+      if (positions[i] < copy.length) copy[positions[i]] = +copy[positions[i]];
+    }
+    return copy;
+  }
+
+  // The top site as the words the noise is keyed with, worked out once, at document start, and
+  // shared with the child realms treated later: by then the page may have replaced the
+  // built-ins that would work it out again, and made two sites' keys the same.
+  var siteWords = null;
 
   // Every shim answers Function.prototype.toString with the source of what it replaced. The map
   // is shared with the other privacy scripts of this realm; whichever runs first installs the
@@ -159,7 +188,7 @@
 
     // HalfSipHash-2-4: the authors' 32-bit SipHash, a keyed pseudorandom function over the
     // words of a short message. A few hundred integer operations per call.
-    function siphash(k0, k1, words) {
+    function siphash(k0, k1, words, count) {
       var v0 = k0 | 0;
       var v1 = k1 | 0;
       var v2 = (k0 ^ 0x6c796765) | 0;
@@ -170,26 +199,28 @@
         v0 = (v0 + v3) | 0; v3 = rotl(v3, 7); v3 ^= v0;
         v2 = (v2 + v1) | 0; v1 = rotl(v1, 13); v1 ^= v2; v2 = rotl(v2, 16);
       }
-      for (var i = 0; i < words.length; i++) {
+      for (var i = 0; i < count; i++) {
         var m = words[i] | 0;
         v3 ^= m; sipround(); sipround(); v0 ^= m;
       }
-      var tail = ((words.length * 4) & 255) << 24;
+      var tail = ((count * 4) & 255) << 24;
       v3 ^= tail; sipround(); sipround(); v0 ^= tail;
       v2 ^= 255; sipround(); sipround(); sipround(); sipround();
       return (v1 ^ v3) >>> 0;
     }
 
-    // A string as the words the hash takes, four characters to a word.
+    // A string as the words the hash takes, four characters to a word. The words sit in a
+    // typed array, whose elements no setter on a prototype can catch, and are counted here:
+    // its length is a getter the page can reach.
     function wordsOf(text) {
-      var words = [];
-      for (var i = 0; i < text.length; i += 4) {
-        words.push((text.charCodeAt(i) & 255) |
-          ((text.charCodeAt(i + 1) & 255) << 8) |
-          ((text.charCodeAt(i + 2) & 255) << 16) |
-          ((text.charCodeAt(i + 3) & 255) << 24));
+      function code(i) { return apply(charCodeAt, text, [i]) & 255; }
+      var count = (text.length + 3) >> 2;
+      var words = construct(Words, [count]);
+      for (var w = 0; w < count; w++) {
+        var i = w * 4;
+        words[w] = code(i) | (code(i + 1) << 8) | (code(i + 2) << 16) | (code(i + 3) << 24);
       }
-      return words;
+      return { words: words, count: count };
     }
 
     function hash(value) {
@@ -230,7 +261,7 @@
       return location.origin;
     }
 
-    var SITE_WORDS = wordsOf(String(topSite()));
+    var SITE = siteWords || (siteWords = wordsOf('' + topSite()));
 
     /**
      * A small deterministic generator for one read, started from the keyed hash of the site
@@ -238,12 +269,12 @@
      * exactly that one stream.
      */
     function Noise(salt, content) {
-      var count = SITE_WORDS.length;
-      var words = new Array(count + 2);
-      for (var w = 0; w < count; w++) words[w] = SITE_WORDS[w];
+      var count = SITE.count;
+      var words = construct(Words, [count + 2]);
+      for (var w = 0; w < count; w++) words[w] = SITE.words[w];
       words[count] = salt | 0;
       words[count + 1] = content | 0;
-      this.s = (siphash(KEY0, KEY1, words) || 1) >>> 0;
+      this.s = (siphash(KEY0, KEY1, words, count + 2) || 1) >>> 0;
     }
     Noise.prototype.next = function () {
       var s = this.s;
@@ -537,27 +568,30 @@
       }
       wrap(prototype, 'bindBuffer', function (original) {
         return function (target, buffer) {
-          var result = apply(original, this, arguments);
-          try { remember(this, target, buffer); } catch (ignored) {}
+          var args = numbered(arguments, [0]);
+          var result = apply(original, this, args);
+          try { remember(this, args[0], buffer); } catch (ignored) {}
           return result;
         };
       });
       each(['bindBufferBase', 'bindBufferRange'], function (name) {
         wrap(prototype, name, function (original) {
           return function (target, index, buffer) {
-            var result = apply(original, this, arguments);
+            var args = numbered(arguments, [0]);
+            var result = apply(original, this, args);
             // An indexed binding also sets the target's generic one.
-            try { remember(this, target, buffer); } catch (ignored) {}
+            try { remember(this, args[0], buffer); } catch (ignored) {}
             return result;
           };
         });
       });
       wrap(prototype, 'copyBufferSubData', function (original) {
         return function (readTarget, writeTarget) {
-          var result = apply(original, this, arguments);
+          var args = numbered(arguments, [0, 1]);
+          var result = apply(original, this, args);
           try {
-            if (packedBuffers && isPacked(boundTo(this, +readTarget))) {
-              var target = boundTo(this, +writeTarget);
+            if (packedBuffers && isPacked(boundTo(this, args[0]))) {
+              var target = boundTo(this, args[1]);
               if (target) apply(weakAdd, packedBuffers, [target]);
             }
           } catch (ignored) {}
@@ -570,7 +604,10 @@
       var getParameter = prototype.getParameter;
       wrap(prototype, 'readPixels', function (original) {
         return function (x, y, width, height, format, type, pixels, dstOffset) {
-          var result = apply(original, this, arguments);
+          var args = numbered(arguments, [0, 1, 2, 3, 4, 5, 7]);
+          var result = apply(original, this, args);
+          x = args[0]; y = args[1]; width = args[2]; height = args[3]; format = args[4]; type = args[5];
+          dstOffset = args[7];
           try {
             if (typeof pixels === 'number') {
               // Into the bound pixel buffer, read later through getBufferSubData.
@@ -580,7 +617,7 @@
             }
             var kind = kindOf(pixels);
             if (!kind || !ELEMENT_SIZES[kind] || !(width > 0 && height > 0)) return result;
-            var count = pixelsWritten(this, getParameter, webgl2, width, height, +format, +type, kind);
+            var count = pixelsWritten(this, getParameter, webgl2, width, height, format, type, kind);
             var range = written(pixels, dstOffset, count);
             if (range) {
               if (TOR) blankRange(range);
@@ -602,11 +639,15 @@
     function trimRenderer(value) {
       if (typeof value !== 'string') return value;
       // Everything from the driver build onwards goes; the parentheses it opened are closed again.
-      var trimmed = apply(stringReplace, value, [/\s+V@.*$/, '']);
-      trimmed = apply(stringReplace, trimmed, [/\s*\(GIT@.*$/, '']);
-      trimmed = apply(stringReplace, trimmed, [/[,\s]+$/, '']);
-      var open = (apply(stringMatch, trimmed, [/\(/g]) || []).length;
-      var close = (apply(stringMatch, trimmed, [/\)/g]) || []).length;
+      var trimmed = without(value, /\s+V@.*$/);
+      trimmed = without(trimmed, /\s*\(GIT@.*$/);
+      trimmed = without(trimmed, /[,\s]+$/);
+      var open = 0;
+      var close = 0;
+      for (var i = 0; i < trimmed.length; i++) {
+        if (trimmed[i] === '(') open++;
+        else if (trimmed[i] === ')') close++;
+      }
       while (close < open) {
         trimmed += ')';
         close++;
@@ -632,11 +673,13 @@
     function wrapBufferRead(prototype) {
       wrap(prototype, 'getBufferSubData', function (original) {
         return function (target, srcOffset, out, dstOffset, length) {
-          var result = apply(original, this, arguments);
+          var args = numbered(arguments, [0, 1, 3, 4]);
+          var result = apply(original, this, args);
+          srcOffset = args[1]; dstOffset = args[3]; length = args[4];
           try {
             var range = written(out, dstOffset, length);
             if (range) {
-              var asked = +target;
+              var asked = args[0];
               if (TOR) blankRange(range);
               else if (asked === PIXEL_PACK_BUFFER || isPacked(boundTo(this, asked))) {
                 perturbRange(range, readSalt(srcOffset | 0, 0, range.end - range.start, asked));
@@ -689,10 +732,30 @@
             width = apply(codedWidth, frame, []);
             height = apply(codedHeight, frame, []);
           } catch (ignored) {}
-          var promise = apply(original, this, arguments);
+          // The engine may fill the destination before the promise settles, where a page that
+          // does not wait would read the exact pixels. It fills a buffer of this script's
+          // instead, and the page's gets the treated copy.
+          var held = null;
+          var args = arguments;
+          try {
+            if (view) {
+              held = construct(NativeBytes, [lengthOf(view)]);
+              args = apply(arraySlice, arguments, []);
+              args[0] = held;
+            }
+          } catch (ignored) {
+            held = null;
+            args = arguments;
+          }
+          var promise = apply(original, this, args);
           return apply(then, promise, [function (layout) {
             try {
-              if (view) {
+              if (held) {
+                if (!TOR) {
+                  perturbPixels(held, readSalt(0, 0, width, height));
+                  apply(setBytes, view, [held]);
+                }
+              } else if (view) {
                 if (TOR) apply(fill, view, [0]);
                 else perturbPixels(view, readSalt(0, 0, width, height));
               }
@@ -887,6 +950,10 @@
       });
     });
   }
+
+  // A blank child window is treated when it is made, not when the page asks an element for it.
+  var realms = window[Symbol.for('wren.realms')];
+  if (typeof realms === 'function') realms(function (child) { harden(child); });
 
   harden(window);
 })();

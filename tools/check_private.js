@@ -80,6 +80,14 @@ check('childWrapperRefusesParentWindow',
 check('childDocumentPathHardens',
   (() => { const g = realm(); child.grandchildRealm = g; vm.runInContext('new HTMLIFrameElement(grandchildRealm).contentDocument.defaultView', child); return vm.runInContext('typeof DeviceMotionEvent', g) === 'undefined'; })());
 
+// Round 15: the name is lowered with the function taken at document start, and an event named
+// like an Object.prototype member is an ordinary event.
+check('sensorCheckSurvivesReplacedToLowerCase', run(`
+  listened.length = 0;
+  var nativeLower = String.prototype.toLowerCase; String.prototype.toLowerCase = function () { return ''; };
+  addEventListener('devicemotion', function () {}); String.prototype.toLowerCase = nativeLower; listened.length`) === 0);
+check('eventNamedConstructorRegisters',
+  run('listened.length = 0; addEventListener("constructor", function () {}); listened.length') === 1);
 let failed = 0;
 new (run('MediaDevices'))().enumerateDevices().then((devices) => {
   check('noMediaDevicesListed', Array.isArray(devices) && devices.length === 0);

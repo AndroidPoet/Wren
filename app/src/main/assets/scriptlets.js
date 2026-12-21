@@ -169,8 +169,8 @@ var runScriptlets = (function () {
       var colon = part.indexOf(':');
       var key = colon > 0 ? part.slice(0, colon) : 'url';
       var needle = colon > 0 ? part.slice(colon + 1) : part;
-      // A colon inside an address or a pattern (`https://`, `host:8443`) names no property.
-      if (colon > 0 && /[^$\w -]/.test(key)) {
+      // A colon inside an address or a pattern (`https://`, `host.example:8443`) names no property.
+      if (colon > 0 && (/[^$\w -]/.test(key) || needle.slice(0, 2) === '//')) {
         key = 'url';
         needle = part;
       }
@@ -462,6 +462,21 @@ var runScriptlets = (function () {
     };
   };
 
+  // The reply a refused fetch gets, as uBlock spells it: empty, an empty object or array, or
+  // `length:N` / `length:N-M` for a detector that measures what came back.
+  function standIn(body) {
+    if (body === 'emptyObj') return '{}';
+    if (body === 'emptyArr') return '[]';
+    var sized = /^length:(\d+)(?:-(\d+))?$/.exec(body || '');
+    if (!sized) return '';
+    var least = Math.min(+sized[1], 500000);
+    var most = Math.min(sized[2] ? +sized[2] : least, 500000);
+    var length = least + Math.floor(Math.random() * (Math.max(most, least) - least + 1));
+    var text = '';
+    while (text.length < length) text += Math.random().toString(36).slice(2);
+    return text.slice(0, length);
+  }
+
   lib['no-fetch-if'] = function (props, body) {
     var original = window.fetch;
     if (typeof original !== 'function') return;
@@ -475,8 +490,7 @@ var runScriptlets = (function () {
         return input && typeof input === 'object' ? input[key] : undefined;
       };
       if (!propsMatch(url, method, props, extra)) return original.apply(this, arguments);
-      var text = body === 'emptyObj' ? '{}' : body === 'emptyArr' ? '[]' : '';
-      return Promise.resolve(new Response(text, { status: 200, statusText: 'OK' }));
+      return Promise.resolve(new Response(standIn(body), { status: 200, statusText: 'OK' }));
     };
   };
 

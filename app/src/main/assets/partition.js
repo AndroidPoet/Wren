@@ -495,5 +495,9 @@
     });
   }
 
+  // A blank child window is treated when it is made, not when the page asks an element for it.
+  var realms = window[Symbol.for('wren.realms')];
+  if (typeof realms === 'function') realms(function (child) { harden(child); });
+
   harden(window);
 })();
