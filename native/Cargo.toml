@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 [dependencies]
 # Brave's filter engine. `single-thread` is left out so the engine is Send + Sync: WebView asks
 # about requests from several threads at once.
-adblock = { version = "=0.13.5", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "resource-assembler"] }
+adblock = { version = "=0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "resource-assembler"] }
 jni = { version = "0.21", default-features = false }
 # The Tor VPN's user-space network stack (MIT). Its default features are a UDP gateway and Linux
 # namespaces, neither of which Tor or Android can use.

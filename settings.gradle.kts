@@ -43,13 +43,15 @@ pluginManagement {
 
 plugins {
   id("com.android.settings") version "9.3.2"
+  // Fetches the Java the unit tests run on (see app/build.gradle.kts) when it is not installed.
+  id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
 android {
   minSdk = 24
-  // 37.1: tor-android 0.4.9.14 (two client-side Tor security releases) requires it.
+  // 37.2: tor-android 0.4.9.18 requires it.
   compileSdk {
-    version = release(37) { minorApiLevel = 1 }
+    version = release(37) { minorApiLevel = 2 }
   }
 }
 

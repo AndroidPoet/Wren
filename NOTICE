@@ -29,7 +29,7 @@ Bundled host list (app/src/main/assets/hosts.bin)
   Compiled by tools/compile_hosts.py from StevenBlack/hosts
   (https://github.com/StevenBlack/hosts), Copyright Steven Black. MIT License.
 
-Tor (info.guardianproject:tor-android, jtorctl)
+Tor (info.guardianproject:tor-android, which includes jtorctl)
   The Tor Project and The Guardian Project. 3-clause BSD License.
 
 tun2proxy (https://github.com/tun2proxy/tun2proxy)

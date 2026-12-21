@@ -156,6 +156,9 @@ tasks.withType<Test>().configureEach {
   systemProperty("wren.bench", System.getProperty("wren.bench") ?: "false")
   dependsOn(cargoBuildHost)
   systemProperty("java.library.path", nativeDir.resolve("target/release").path)
+  // tor-android 0.4.9.18.1 is compiled for Java 24, which the Java 17 that builds the app
+  // refuses to load. The tests run on a newer Java; Gradle fetches it when none is installed.
+  javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 }
 
 dependencies {
@@ -189,7 +192,6 @@ dependencies {
 
   // onion routing
   implementation(libs.tor.android)
-  implementation(libs.jtorctl)
   implementation(libs.tor.lyrebird) {
     // The artifact's Kotlin API needs the Arti client; Wren wants only the bundled binary.
     exclude(group = "io.github.androidpoet", module = "tor")

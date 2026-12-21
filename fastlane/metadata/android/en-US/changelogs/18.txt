@@ -1,0 +1,1 @@
+Tor: a page could read the phone's real address through WebRTC in a blank frame; closed. Time zone, locale and clock leaks through replaced built-ins closed. Tor 0.4.9.18. Tor VPN and download fixes. Blocking: lists refreshed, uBlock's :not() and length: replies, exceptions no longer over-match.

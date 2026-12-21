@@ -100,7 +100,7 @@ engine. Before relying on it for anything sensitive, know the limits:
   Tor, keeps Tor pages in a storage profile of their own that is thrown away when Tor is turned
   off, writes nothing they visit to history, gives each destination host its own circuit,
   upgrades clear-web pages to HTTPS while onion sites may use plain HTTP, runs downloads itself through Tor, removes WebRTC and the motion sensors
-  from pages, forces third-party cookies off, shows pages a UTC clock on a 100 ms grid and
+  from pages and from the blank frames they create (two constructions built on `javascript:` addresses can still reach an untreated frame; see docs/REVIEW.md, section 15), forces third-party cookies off, shows pages a UTC clock on a 100 ms grid and
   answers in English, letterboxes every page to 100 px steps and reports the screen as that
   viewport, and asks the keyboard not to learn from what is typed. The Tor sheet has Tor
   Browser's three security levels: Safer removes WebAssembly and WebGL and runs no JavaScript on

@@ -14,7 +14,10 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          # 25 runs the unit tests (tor-android is Java 24 bytecode); 17, listed last, builds.
+          java-version: |
+            25
+            17
       - uses: gradle/actions/setup-gradle@v4
       # The network filter engine (native/) is Rust, built for each processor with cargo-ndk.
       - name: Rust targets, cargo-ndk and the NDK
