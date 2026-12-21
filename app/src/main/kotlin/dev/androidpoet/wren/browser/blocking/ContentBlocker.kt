@@ -36,7 +36,14 @@ class ContentBlocker @Inject constructor(
 ) {
 
   /** null means "let it through". */
-  fun intercept(request: WebResourceRequest, pageUrl: String): WebResourceResponse? {
+  fun intercept(request: WebResourceRequest, pageUrl: String): WebResourceResponse? =
+    decide(request, pageUrl, mayAskAgain = true)
+
+  private fun decide(
+    request: WebResourceRequest,
+    pageUrl: String,
+    mayAskAgain: Boolean,
+  ): WebResourceResponse? {
     // Never touch the document itself: blocking it would break navigation rather than an ad.
     if (request.isForMainFrame) return null
     val url = request.url?.toString() ?: return null
@@ -60,11 +67,13 @@ class ContentBlocker @Inject constructor(
     blocklist.engine.native?.let { native ->
       // A request with no page to name (a worker's, say) is third-party, as in the Kotlin
       // engine. A refresh may retire this engine before the answer: null from a closed one is
-      // not a verdict, and the engine that replaced it is asked instead.
+      // not a verdict, and the request is put once more to whatever replaced it, which may be
+      // the Kotlin engine alone while a list is still on its way.
       val verdict = native.check(url, pageUrl, typeMask)
-        ?: blocklist.engine.native?.takeIf { native.isClosed && it !== native }
-          ?.check(url, pageUrl, typeMask)
-        ?: return null
+      if (verdict == null && native.isClosed && mayAskAgain && blocklist.engine.native !== native) {
+        return decide(request, pageUrl, mayAskAgain = false)
+      }
+      verdict ?: return null
       if (verdict is NativeEngine.Verdict.Redirect) {
         dataUrlResponse(verdict.dataUrl)?.let { return it }
       }

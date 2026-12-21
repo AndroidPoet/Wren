@@ -16,7 +16,7 @@ import java.net.URI
 class TorProxySelectorTest {
   @Test
   fun `every address goes to the http tunnel on IPv4 loopback`() {
-    val selector = TorProxySelector(9150)
+    val selector = TorProxySelector(9150, 9152)
 
     val proxies = selector.select(URI("https://example.com/"))
 

@@ -68,9 +68,14 @@ class TorVpnService : VpnService() {
   private var worker: Thread? = null
   private var workerPort = 0
   private var failures = 0
+  private var refused = false
 
   @Volatile
   private var destroyed = false
+
+  /** The newest start Android delivered: a stop queued before it must not end the service. */
+  @Volatile
+  private var newestStart = 0
 
   override fun onCreate() {
     super.onCreate()
@@ -85,8 +90,9 @@ class TorVpnService : VpnService() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    newestStart = startId
     if (intent?.action == ACTION_STOP) {
-      onLifecycle(::shutDown)
+      onLifecycle { shutDown(startId) }
       return START_NOT_STICKY
     }
     // ACTION_START from the app, or Android's own start for an always-on VPN.
@@ -99,16 +105,21 @@ class TorVpnService : VpnService() {
   private fun reconcile() {
     if (destroyed) return
     if (!settings.torMode || !settings.torVpn || !TorTunnel.isAvailable) {
-      shutDown()
+      shutDown(newestStart)
       return
     }
-    val held = tun ?: establish()
+    val held = tun ?: establish()?.also {
+      // A stop that ran just before this start took the notification down with the interface.
+      promote()
+    }
     if (held == null) {
       // No consent (revoked, or another VPN took over): nothing to run.
+      refused = true
       torVpn.onStopped(failed = true)
       stopSelf()
       return
     }
+    refused = false
     tun = held
     val port = settings.torSocksPort
     if (!torController.state.value.isOn || port == 0) {
@@ -181,14 +192,20 @@ class TorVpnService : VpnService() {
     }
   }
 
-  private fun shutDown() {
+  /**
+   * Takes the interface down and ends the service, unless a start arrived after the one that
+   * asked ([startId]): that start's own turn follows on this thread and puts things back.
+   */
+  private fun shutDown(startId: Int) {
     haltWorker()
     runCatching { tun?.close() }
     tun = null
     failures = 0
+    refused = false
     torVpn.onStopped(failed = false)
+    if (startId != newestStart) return
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-    stopSelf()
+    stopSelfResult(startId)
   }
 
   private fun onLifecycle(task: () -> Unit) {
@@ -241,7 +258,7 @@ class TorVpnService : VpnService() {
   override fun onRevoke() {
     // The user turned it off in system settings, or another VPN replaced it.
     settings.torVpn = false
-    onLifecycle(::shutDown)
+    onLifecycle { shutDown(newestStart) }
     super.onRevoke()
   }
 
@@ -252,7 +269,8 @@ class TorVpnService : VpnService() {
       haltWorker()
       runCatching { tun?.close() }
       tun = null
-      torVpn.onStopped(failed = false)
+      // A service that ends because the interface was refused keeps saying so.
+      if (!refused) torVpn.onStopped(failed = false)
     }
     lifecycle.shutdown()
     super.onDestroy()

@@ -64,22 +64,11 @@ class DownloadService : Service() {
         scope.launch { downloader.forget(id) }
       }
     }
+    // On every start, not only the first: each one arrives through startForegroundService, and
+    // while the service is not in the foreground (an earlier promotion was refused) each arms
+    // Android's deadline again, which only this call takes down.
+    promote()
     if (watch == null) {
-      val summary = build(getString(R.string.downloads), null, 0, 0, indeterminate = true)
-      // Refused once the day's data-sync allowance is spent, or when started from the background:
-      // carry on unpromoted rather than crash, the transfers themselves do not depend on it.
-      runCatching {
-        ServiceCompat.startForeground(
-          this,
-          FOREGROUND_ID,
-          summary,
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-          } else {
-            0
-          },
-        )
-      }
       watch = scope.launch {
         downloader.states.collectLatest { states ->
           render(states)
@@ -91,6 +80,26 @@ class DownloadService : Service() {
       }
     }
     return START_NOT_STICKY
+  }
+
+  /**
+   * Refused once the day's data-sync allowance is spent, or when started from the background:
+   * carry on unpromoted rather than crash, the transfers themselves do not depend on it.
+   */
+  private fun promote() {
+    val summary = build(getString(R.string.downloads), null, 0, 0, indeterminate = true)
+    runCatching {
+      ServiceCompat.startForeground(
+        this,
+        FOREGROUND_ID,
+        summary,
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+          0
+        },
+      )
+    }
   }
 
   /**

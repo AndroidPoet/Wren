@@ -67,13 +67,19 @@ class OnionLocation @Inject constructor(
     answers[host]?.let { return it.ifEmpty { null } }
     if (!asking.add(host)) return null
     val asked = identity.get()
-    val answer = withContext(Dispatchers.IO) {
-      runCatching {
-        val request = Request.Builder().url(pageUrl).head().header("User-Agent", userAgent).build()
-        throughTor().newCall(request).execute().use { it.header(HEADER) }
-      }.onFailure { Timber.d(it, "onion-location check failed") }
+    val answer = try {
+      withContext(Dispatchers.IO) {
+        runCatching {
+          val request = Request.Builder().url(
+            pageUrl,
+          ).head().header("User-Agent", userAgent).build()
+          throughTor().newCall(request).execute().use { it.header(HEADER) }
+        }.onFailure { Timber.d(it, "onion-location check failed") }
+      }
+    } finally {
+      // Also when the screen that asked went away mid-request: the site can be asked again.
+      asking.remove(host)
     }
-    asking.remove(host)
     // A failed request is not an answer: the site is asked again on a later visit. Neither is
     // one that came back after the identity it was asked under was dropped.
     if (answer.isFailure || asked != identity.get()) return null
@@ -83,12 +89,13 @@ class OnionLocation @Inject constructor(
   }
 
   /**
-   * A client pinned to the tunnel port Tor listens on now. The request carries the page's
+   * A client pinned to the tunnel port in front of the app now. The request carries the page's
    * address, and Tor may be switched off between the check above and the connect: pinned, it
-   * is then refused at the closed port, where the shared client would send it direct.
+   * is then refused at the closed port, where the shared client would send it direct. After Tor
+   * fails the port is the dead end, not the one Tor held.
    */
   private fun throughTor(): OkHttpClient {
-    val port = settings.torHttpPort
+    val port = TorProxySelector.installed()?.tunnelPort ?: 0
     check(settings.torMode && port > 0) { "route unavailable" }
     val tunnel = Proxy(Proxy.Type.HTTP, InetSocketAddress(TorProxySelector.LOOPBACK, port))
     return http.client.newBuilder().proxy(tunnel).build()

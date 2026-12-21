@@ -20,10 +20,10 @@ import java.net.URI
  * player - through Tor's local HTTP CONNECT port. There is deliberately no direct fallback: a
  * request that cannot go through Tor must not go at all.
  */
-class TorProxySelector(port: Int) : ProxySelector() {
+class TorProxySelector(val tunnelPort: Int, val pageSocksPort: Int) : ProxySelector() {
 
   private val proxies = listOf(
-    Proxy(Proxy.Type.HTTP, InetSocketAddress(LOOPBACK, port)),
+    Proxy(Proxy.Type.HTTP, InetSocketAddress(LOOPBACK, tunnelPort)),
   )
 
   override fun select(uri: URI?): List<Proxy> = proxies
@@ -45,6 +45,14 @@ class TorProxySelector(port: Int) : ProxySelector() {
      */
     fun wouldLeakFor(settings: SettingsStore): Boolean =
       settings.torMode && ProxySelector.getDefault() !is TorProxySelector
+
+    /**
+     * The ports in front of the app right now, or null when Tor is not the route. A client
+     * pinned to one port takes it from here and never from the stored settings: after Tor fails
+     * these are the dead end, while the settings still name ports Tor has let go of and
+     * another app may have bound.
+     */
+    fun installed(): TorProxySelector? = ProxySelector.getDefault() as? TorProxySelector
   }
 }
 

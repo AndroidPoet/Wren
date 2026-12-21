@@ -479,7 +479,7 @@ class TorController @Inject constructor(
       }
     }.onFailure { fail("proxy override failed: ${it.message}") }
     if (systemProxySelector == null) systemProxySelector = ProxySelector.getDefault()
-    ProxySelector.setDefault(TorProxySelector(tunnelPort))
+    ProxySelector.setDefault(TorProxySelector(tunnelPort, pageSocksPort))
     DeferredProxySelector.routeChanged()
   }
 

@@ -428,9 +428,7 @@ class BrowserActivity :
     }
     // Pages are torn down before the route under them changes, even while this screen is in
     // the background and not observing: a Tor page outliving its proxy would go direct.
-    torController.onBeforeRouteChange = { toTor ->
-      if (toTor) retireAllWebViews() else discardAllWebViews()
-    }
+    torController.onBeforeRouteChange = routeChangeHook
     letterbox = Letterbox(binding.webViewContainer) { settings.torMode }
     // A blob or data: file whose late-arriving name says "app" gets the same second look.
     val askAboutApp: (() -> Unit, () -> Unit) -> Unit = { publish, drop ->
@@ -1393,6 +1391,21 @@ class BrowserActivity :
       Timber.v("local network refused to %s", requestUrl)
       return LocalNetwork.refusal()
     }
+    // A link's ping names itself in its headers. ping.js takes the attribute off before the
+    // click; this refuses the request for a page that found a way to put it back.
+    if (settings.stripTrackingParameters &&
+      request.requestHeaders?.keys?.any { it.equals("Ping-To", ignoreCase = true) } == true
+    ) {
+      return LocalNetwork.refusal()
+    }
+    // Under Tor the exit relay reads plain http and can rewrite it. An https page is never
+    // given any (mixed content is refused), but an onion site served over http would take a
+    // clear-web script or frame, and the relay's version of it would run inside the onion page.
+    if (settings.torMode && requestUrl.startsWith("http://", ignoreCase = true) &&
+      HostMatcher.hostOf(requestUrl)?.let(OnionLocation::isOnion) == false
+    ) {
+      return LocalNetwork.refusal()
+    }
     val response = contentBlocker.intercept(request, pageUrl) ?: return null
     HostMatcher.hostOf(request.url?.toString().orEmpty())?.let { host ->
       blockStats.recordBlocked(tabId, host)
@@ -2117,6 +2130,10 @@ class BrowserActivity :
     }, STUCK_CHECK_MS)
   }
 
+  private val routeChangeHook: (Boolean) -> Unit = { toTor ->
+    if (toTor) retireAllWebViews() else discardAllWebViews()
+  }
+
   /** The offer on screen, and the site it is about: it must not outlive that site in the tab. */
   private var stuckCheckOffer: Snackbar? = null
   private var stuckCheckOfferHost: String? = null
@@ -2141,7 +2158,12 @@ class BrowserActivity :
       Snackbar.make(binding.root, R.string.tor_onion_available, ONION_OFFER_MS)
         .setAction(
           R.string.tor_onion_open,
-        ) { webView?.loadUrl(onion, configurator.requestHeaders()) }
+        ) {
+          // Eight seconds is long enough to change tabs: the address belongs to this one.
+          if (isActiveTab(tabId) && committedUrl == url) {
+            webView?.loadUrl(onion, configurator.requestHeaders())
+          }
+        }
         .setAnchorView(binding.menuButton)
         .show()
     }
@@ -3291,7 +3313,11 @@ class BrowserActivity :
   }
 
   override fun onDestroy() {
-    torController.onBeforeRouteChange = null
+    // A screen that was finished can be destroyed after its successor was created; the hook
+    // is then the successor's.
+    if (torController.onBeforeRouteChange === routeChangeHook) {
+      torController.onBeforeRouteChange = null
+    }
     if (isFinishing && settings.clearOnExit) {
       // Best effort here; the pending flag set in onStop makes the next start finish it.
       settings.clearPending = true

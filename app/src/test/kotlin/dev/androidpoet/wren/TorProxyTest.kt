@@ -18,7 +18,7 @@ class TorProxyTest {
 
   @Test
   fun `every scheme goes through the local tunnel port`() {
-    val selector = TorProxySelector(9151)
+    val selector = TorProxySelector(9151, 9153)
     for (uri in listOf("https://example.org/", "http://example.org/", "ws://example.org/")) {
       val proxies = selector.select(URI(uri))
       assertThat(proxies).hasSize(1)
@@ -32,7 +32,7 @@ class TorProxyTest {
 
   @Test
   fun `never offers a direct route`() {
-    assertThat(TorProxySelector(9151).select(URI("https://example.org/")))
+    assertThat(TorProxySelector(9151, 9153).select(URI("https://example.org/")))
       .doesNotContain(Proxy.NO_PROXY)
   }
 

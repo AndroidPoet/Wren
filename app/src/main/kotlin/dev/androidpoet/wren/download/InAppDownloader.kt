@@ -171,8 +171,9 @@ class InAppDownloader @Inject constructor(
 
   /**
    * The client a transfer's connections come from. A Tor transfer's calls are pinned to the
-   * tunnel port Tor listens on now: should Tor go off between the route check and the connect,
-   * the connection is refused at the closed port instead of being made direct.
+   * port in front of the app now: should Tor go off between the route check and the connect,
+   * the connection is refused at the closed port instead of being made direct, and after Tor
+   * fails it meets the dead end rather than a port Tor has let go of.
    */
   private fun clientFor(request: Request): okhttp3.OkHttpClient {
     if (!request.viaTor) return http.client
@@ -180,7 +181,8 @@ class InAppDownloader @Inject constructor(
     // to the SOCKS port pages use for it. OkHttp hands a SOCKS proxy the unresolved name, so
     // the lookup happens at the exit either way.
     val plainHttp = request.url.startsWith("http://", ignoreCase = true)
-    val port = if (plainHttp) settings.torPageSocksPort else settings.torHttpPort
+    val route = TorProxySelector.installed()
+    val port = (if (plainHttp) route?.pageSocksPort else route?.tunnelPort) ?: 0
     check(port > 0) { "route unavailable" }
     val tunnel = java.net.Proxy(
       if (plainHttp) java.net.Proxy.Type.SOCKS else java.net.Proxy.Type.HTTP,
